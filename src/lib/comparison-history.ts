@@ -1,3 +1,5 @@
+import { GITHUB_USERNAME_REGEX } from './comparison-usernames';
+
 export const COMPARISON_HISTORY_KEY = 'gitcompare:comparison-history:v1';
 export const HISTORY_LIMIT = 5;
 
@@ -10,23 +12,23 @@ export type ComparisonHistoryEntry = {
 function isEntry(value: unknown): value is ComparisonHistoryEntry {
   if (!value || typeof value !== 'object') return false;
   const entry = value as Partial<ComparisonHistoryEntry>;
-  const username = /^[a-zA-Z0-9]+(?:-[a-zA-Z0-9]+)*$/;
-  return typeof entry.userA === 'string' && entry.userA.length <= 39 && username.test(entry.userA)
-    && typeof entry.userB === 'string' && entry.userB.length <= 39 && username.test(entry.userB)
+  return typeof entry.userA === 'string' && GITHUB_USERNAME_REGEX.test(entry.userA)
+    && typeof entry.userB === 'string' && GITHUB_USERNAME_REGEX.test(entry.userB)
     && entry.userA.toLowerCase() !== entry.userB.toLowerCase()
     && typeof entry.comparedAt === 'string' && Number.isFinite(Date.parse(entry.comparedAt));
+}
+
+/** Same two users in either order, ignoring case. */
+function pairKey(entry: ComparisonHistoryEntry): string {
+  return [entry.userA.toLowerCase(), entry.userB.toLowerCase()].sort().join('|');
 }
 
 export function addComparisonHistory(
   entries: ComparisonHistoryEntry[], entry: ComparisonHistoryEntry,
 ): ComparisonHistoryEntry[] {
   if (!isEntry(entry)) return entries.slice(0, HISTORY_LIMIT);
-  const samePair = (other: ComparisonHistoryEntry) => {
-    const a = [other.userA.toLowerCase(), other.userB.toLowerCase()].sort();
-    const b = [entry.userA.toLowerCase(), entry.userB.toLowerCase()].sort();
-    return a[0] === b[0] && a[1] === b[1];
-  };
-  return [entry, ...entries.filter(item => !samePair(item))].slice(0, HISTORY_LIMIT);
+  const key = pairKey(entry);
+  return [entry, ...entries.filter(item => pairKey(item) !== key)].slice(0, HISTORY_LIMIT);
 }
 
 export function readComparisonHistory(): ComparisonHistoryEntry[] {
@@ -39,16 +41,28 @@ export function readComparisonHistory(): ComparisonHistoryEntry[] {
   }
 }
 
-export function saveComparisonHistory(userA: string, userB: string): void {
+function writeComparisonHistory(entries: ComparisonHistoryEntry[]): void {
   try {
-    const entries = addComparisonHistory(readComparisonHistory(), {
-      userA, userB, comparedAt: new Date().toISOString(),
-    });
     window.localStorage.setItem(COMPARISON_HISTORY_KEY, JSON.stringify(entries));
     window.dispatchEvent(new Event('gitcompare-history-changed'));
   } catch {
     // Comparisons remain available when browser storage is blocked or full.
   }
+}
+
+export function saveComparisonHistory(userA: string, userB: string): void {
+  writeComparisonHistory(addComparisonHistory(readComparisonHistory(), {
+    userA, userB, comparedAt: new Date().toISOString(),
+  }));
+}
+
+export function removeComparisonHistory(entry: ComparisonHistoryEntry): void {
+  const key = pairKey(entry);
+  writeComparisonHistory(readComparisonHistory().filter(item => pairKey(item) !== key));
+}
+
+export function clearComparisonHistory(): void {
+  writeComparisonHistory([]);
 }
 
 export function comparisonHistoryHref(entry: ComparisonHistoryEntry): string {
